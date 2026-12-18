@@ -6,21 +6,28 @@ plugins {
 
 android {
     namespace = "cz.radimixx.trojka"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "cz.radimixx.trojka"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        targetSdk = 36
+        // Každý build v GitHub Actions má vyšší číslo -> Google Play vždy přijme novou verzi.
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0) + 100
+        versionName = "1.0"
     }
 
     buildTypes {
+        debug {
+            // Testovací APK (QR kód) se nainstaluje vedle verze z Google Play.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-test"
+            resValue("string", "app_name", "Trojka TEST")
+        }
         release {
             isMinifyEnabled = false
-            // Jen pro testování: podepsáno debug klíčem. Pro Google Play použij vlastní upload keystore.
-            signingConfig = signingConfigs.getByName("debug")
+            // Release AAB se z CI bere nepodepsaný a podepisuje se upload klíčem mimo GitHub.
+            resValue("string", "app_name", "Trojka")
         }
     }
 
@@ -35,6 +42,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -54,7 +62,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
 
     // Google Play Billing (mikrotransakce)
-    implementation("com.android.billingclient:billing-ktx:7.1.1")
+    implementation("com.android.billingclient:billing:8.0.0")
 
     testImplementation("junit:junit:4.13.2")
     debugImplementation("androidx.compose.ui:ui-tooling")

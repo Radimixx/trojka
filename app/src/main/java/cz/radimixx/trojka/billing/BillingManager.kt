@@ -14,10 +14,6 @@ import com.android.billingclient.api.Purchase
 import com.android.billingclient.api.PurchasesUpdatedListener
 import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
-import com.android.billingclient.api.acknowledgePurchase
-import com.android.billingclient.api.consumePurchase
-import com.android.billingclient.api.queryProductDetails
-import com.android.billingclient.api.queryPurchasesAsync
 import cz.radimixx.trojka.data.Progress
 import cz.radimixx.trojka.game.Booster
 import kotlinx.coroutines.CoroutineScope
@@ -26,9 +22,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
- * Produkty v Google Play Console (Monetizace > Produkty v aplikaci) musí mít stejná ID.
- * Spotřební (consumable) se po připsání "spotřebují", aby šly koupit znovu;
- * startovní balíček je jednorázový (acknowledge, nekonzumuje se).
+ * Produkty v Google Play Console (Monetizace > Produkty > Jednorázové produkty) musí mít stejná ID.
+ * Spotřební se po připsání "spotřebují", aby šly koupit znovu; startovní balíček je jednorázový.
+ * Doporučené ceny (CZK) jsou v PLAY_STORE.md.
  */
 enum class ShopProduct(
     val productId: String,
@@ -41,7 +37,7 @@ enum class ShopProduct(
     COINS_S("coins_500", "Hrst mincí", "500 mincí", true, 500, 0),
     COINS_M("coins_1500", "Měšec mincí", "1 500 mincí", true, 1500, 0),
     COINS_L("coins_4000", "Truhla mincí", "4 000 mincí", true, 4000, 0),
-    BOOSTER_PACK("booster_pack", "Balíček pomocníků", "3× každý pomocník", true, 0, 3),
+    BOOSTER_PACK("booster_pack", "Balíček pomocníků", "3× každý pomocník (15 ks)", true, 0, 3),
     STARTER("starter_pack", "Startovní balíček", "1 000 mincí + 5× každý pomocník (jen jednou)", false, 1000, 5);
 
     companion object {
@@ -55,6 +51,7 @@ sealed interface BillingStatus {
     data class Unavailable(val message: String) : BillingStatus
 }
 
+/** Google Play Billing Library 8 (callback API, bez ktx). */
 class BillingManager(
     context: Context,
     private val scope: CoroutineScope,
@@ -64,6 +61,7 @@ class BillingManager(
     private val client: BillingClient = BillingClient.newBuilder(context)
         .setListener(this)
         .enablePendingPurchases(PendingPurchasesParams.newBuilder().enableOneTimeProducts().build())
+        .enableAutoServiceReconnection()
         .build()
 
     private val _status = MutableStateFlow<BillingStatus>(BillingStatus.Connecting)
@@ -72,7 +70,7 @@ class BillingManager(
     private val _products = MutableStateFlow<Map<String, ProductDetails>>(emptyMap())
     val products: StateFlow<Map<String, ProductDetails>> = _products
 
-    /** Krátká zpráva pro UI po nákupu ("Připsáno: 500 mincí"). */
+    /** Krátká zpráva pro UI po nákupu ("Připsáno: …"). */
     val lastMessage = MutableStateFlow<String?>(null)
 
     fun start() {
@@ -81,17 +79,15 @@ class BillingManager(
         client.startConnection(object : BillingClientStateListener {
             override fun onBillingSetupFinished(result: BillingResult) {
                 if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                    scope.launch {
-                        queryProducts()
-                        restorePurchases()
-                    }
+                    queryProducts()
+                    restorePurchases()
                 } else {
                     _status.value = BillingStatus.Unavailable(describe(result))
                 }
             }
 
             override fun onBillingServiceDisconnected() {
-                _status.value = BillingStatus.Unavailable("Spojení s Google Play bylo přerušeno.")
+                // Knihovna se díky enableAutoServiceReconnection() připojí znovu sama.
             }
         })
     }
@@ -100,7 +96,7 @@ class BillingManager(
         if (client.isReady) client.endConnection()
     }
 
-    private suspend fun queryProducts() {
+    private fun queryProducts() {
         val params = QueryProductDetailsParams.newBuilder()
             .setProductList(
                 ShopProduct.entries.map {
@@ -110,19 +106,29 @@ class BillingManager(
                         .build()
                 }
             ).build()
-        val result = client.queryProductDetails(params)
-        val list = result.productDetailsList.orEmpty()
-        _products.value = list.associateBy { it.productId }
-        _status.value = if (list.isEmpty()) {
-            BillingStatus.Unavailable("Produkty nejsou v Google Play dostupné (aplikace musí být nainstalovaná z Google Play, např. přes interní testování).")
-        } else BillingStatus.Ready
+        client.queryProductDetailsAsync(params) { result, details ->
+            val list = details.productDetailsList
+            scope.launch {
+                _products.value = list.associateBy { it.productId }
+                _status.value = when {
+                    result.responseCode != BillingClient.BillingResponseCode.OK -> BillingStatus.Unavailable(describe(result))
+                    list.isEmpty() -> BillingStatus.Unavailable(
+                        "Produkty zatím nejsou v Google Play dostupné (aplikace musí být nainstalovaná z Google Play)."
+                    )
+                    else -> BillingStatus.Ready
+                }
+            }
+        }
     }
 
     /** Doručí nákupy, které nebyly připsány (pád aplikace, odložená platba). */
-    private suspend fun restorePurchases() {
+    private fun restorePurchases() {
         val params = QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.INAPP).build()
-        val result = client.queryPurchasesAsync(params)
-        result.purchasesList.forEach { handlePurchase(it) }
+        client.queryPurchasesAsync(params) { result, purchases ->
+            if (result.responseCode == BillingClient.BillingResponseCode.OK) {
+                purchases.forEach { handlePurchase(it) }
+            }
+        }
     }
 
     fun launchPurchase(activity: Activity, product: ShopProduct): Boolean {
@@ -138,14 +144,14 @@ class BillingManager(
 
     override fun onPurchasesUpdated(result: BillingResult, purchases: MutableList<Purchase>?) {
         when (result.responseCode) {
-            BillingClient.BillingResponseCode.OK -> purchases?.forEach { p -> scope.launch { handlePurchase(p) } }
+            BillingClient.BillingResponseCode.OK -> purchases?.forEach { handlePurchase(it) }
             BillingClient.BillingResponseCode.USER_CANCELED -> lastMessage.value = "Nákup zrušen."
-            BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED -> scope.launch { restorePurchases() }
+            BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED -> restorePurchases()
             else -> lastMessage.value = "Nákup se nepovedl: ${describe(result)}"
         }
     }
 
-    private suspend fun handlePurchase(purchase: Purchase) {
+    private fun handlePurchase(purchase: Purchase) {
         if (purchase.purchaseState == Purchase.PurchaseState.PENDING) {
             lastMessage.value = "Platba čeká na dokončení, připíšeme ji automaticky."
             return
@@ -154,20 +160,25 @@ class BillingManager(
         val products = purchase.products.mapNotNull { ShopProduct.byId(it) }
         if (products.isEmpty()) return
 
-        val consumable = products.all { it.consumable }
-        val ok = if (consumable) {
-            val r = client.consumePurchase(ConsumeParams.newBuilder().setPurchaseToken(purchase.purchaseToken).build())
-            r.billingResult.responseCode == BillingClient.BillingResponseCode.OK
+        val onDone: (Boolean) -> Unit = { ok ->
+            scope.launch {
+                if (ok && !progress.isPurchaseGranted(purchase.purchaseToken)) {
+                    products.forEach { grant(it, purchase.quantity.coerceAtLeast(1)) }
+                    progress.markPurchaseGranted(purchase.purchaseToken)
+                }
+            }
+        }
+        if (products.all { it.consumable }) {
+            client.consumeAsync(ConsumeParams.newBuilder().setPurchaseToken(purchase.purchaseToken).build()) { r, _ ->
+                onDone(r.responseCode == BillingClient.BillingResponseCode.OK)
+            }
         } else if (!purchase.isAcknowledged) {
-            val r = client.acknowledgePurchase(
+            client.acknowledgePurchase(
                 AcknowledgePurchaseParams.newBuilder().setPurchaseToken(purchase.purchaseToken).build()
-            )
-            r.responseCode == BillingClient.BillingResponseCode.OK
-        } else true
-
-        if (!ok || progress.isPurchaseGranted(purchase.purchaseToken)) return
-        products.forEach { grant(it, purchase.quantity.coerceAtLeast(1)) }
-        progress.markPurchaseGranted(purchase.purchaseToken)
+            ) { r -> onDone(r.responseCode == BillingClient.BillingResponseCode.OK) }
+        } else {
+            onDone(true)
+        }
     }
 
     private fun grant(product: ShopProduct, quantity: Int) {

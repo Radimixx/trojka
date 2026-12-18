@@ -1,6 +1,7 @@
 package cz.radimixx.trojka.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,10 +26,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cz.radimixx.trojka.PRIVACY_URL
 import cz.radimixx.trojka.data.Economy
 import cz.radimixx.trojka.data.Progress
 import cz.radimixx.trojka.game.Booster
@@ -118,6 +122,15 @@ fun MenuScreen(progress: Progress, onPlay: (Int) -> Unit, onShop: () -> Unit) {
             color = Color.White.copy(alpha = 0.7f),
             fontSize = 13.sp,
             textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(16.dp))
+        val uri = LocalUriHandler.current
+        Text(
+            "Zásady ochrany soukromí",
+            color = Color.White.copy(alpha = 0.6f),
+            fontSize = 12.sp,
+            textDecoration = TextDecoration.Underline,
+            modifier = Modifier.clickable { uri.openUri(PRIVACY_URL) }.padding(8.dp),
         )
     }
 }

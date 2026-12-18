@@ -149,6 +149,15 @@ class GameViewModel(val levelNumber: Int, private val progress: Progress) : View
         state = engine.state
     }
 
+    /** Jen pro screenshoty v CI: odehraje prvních [moves] tahů plánovaného řešení. */
+    suspend fun debugAutoplay(moves: Int) {
+        delay(1500)
+        for (id in engine.plannedSolution.take(moves)) {
+            handle(engine.pick(id, now()))
+            delay(450)
+        }
+    }
+
     fun restart() {
         engine = GameEngine(spec, generated)
         ghosts.clear()

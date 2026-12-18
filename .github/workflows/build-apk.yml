@@ -24,7 +24,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.9"
+          gradle-version: "8.11.1"
 
       - name: Unit tests (řešitelnost levelů 1–80, Shuffle, hit-test)
         run: gradle testDebugUnitTest --no-daemon
@@ -32,13 +32,20 @@ jobs:
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon
 
-      - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk trojka.apk
+      - name: Build release App Bundle (nepodepsaný, pro Google Play)
+        run: gradle bundleRelease --no-daemon
+
+      - name: Rename outputs
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk trojka.apk
+          cp app/build/outputs/bundle/release/app-release.aab trojka-release-unsigned.aab
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.run_number) }}
           name: Trojka ${{ github.ref_type == 'tag' && github.ref_name || format('build {0}', github.run_number) }}
-          files: trojka.apk
+          files: |
+            trojka.apk
+            trojka-release-unsigned.aab
           make_latest: "true"

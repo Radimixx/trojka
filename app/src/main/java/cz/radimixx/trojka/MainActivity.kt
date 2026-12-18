@@ -30,6 +30,8 @@ private sealed interface Screen {
     data class Shop(val returnTo: Screen) : Screen
 }
 
+const val PRIVACY_URL = "https://radimixx.github.io/trojka/privacy.html"
+
 class MainActivity : ComponentActivity() {
 
     private lateinit var progress: Progress
@@ -49,9 +51,23 @@ class MainActivity : ComponentActivity() {
                     surface = Color(0xFF2B1B54),
                 )
             ) {
-                App(progress, billing)
+                App(progress, billing, startScreen())
             }
         }
+    }
+
+    /**
+     * Jen v testovacím buildu: CI spouští hru s parametry, aby pořídilo screenshoty pro Google Play
+     * (adb shell am start ... --es screen game --ei level 14 --ei autoplay 6).
+     */
+    private fun startScreen(): StartArgs {
+        if (!BuildConfig.DEBUG) return StartArgs()
+        val i = intent ?: return StartArgs()
+        return StartArgs(
+            screen = i.getStringExtra("screen"),
+            level = i.getIntExtra("level", 1),
+            autoplay = i.getIntExtra("autoplay", 0),
+        )
     }
 
     override fun onDestroy() {
@@ -60,9 +76,19 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+data class StartArgs(val screen: String? = null, val level: Int = 1, val autoplay: Int = 0)
+
 @Composable
-private fun App(progress: Progress, billing: BillingManager) {
-    var screen by remember { mutableStateOf<Screen>(Screen.Menu) }
+private fun App(progress: Progress, billing: BillingManager, start: StartArgs) {
+    var screen by remember {
+        mutableStateOf<Screen>(
+            when (start.screen) {
+                "game" -> Screen.Game(start.level)
+                "shop" -> Screen.Shop(Screen.Menu)
+                else -> Screen.Menu
+            }
+        )
+    }
 
     when (val s = screen) {
         Screen.Menu -> MenuScreen(
@@ -75,6 +101,9 @@ private fun App(progress: Progress, billing: BillingManager) {
             val vm: GameViewModel = viewModel(key = "level-${s.level}") { GameViewModel(s.level, progress) }
             // Návrat na dohraný/prohraný level = nová hra; návrat z obchodu = pokračování.
             LaunchedEffect(s) { if (vm.state.status != Status.PLAYING) vm.restart() }
+            if (start.autoplay > 0 && s.level == start.level) {
+                LaunchedEffect(Unit) { vm.debugAutoplay(start.autoplay) }
+            }
             GameScreen(
                 vm = vm,
                 progress = progress,
