@@ -57,11 +57,11 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Jen v testovacím buildu: CI spouští hru s parametry, aby pořídilo screenshoty pro Google Play
+     * Jen v testovacích buildech (debug, qa): CI spouští hru s parametry, aby pořídilo screenshoty pro Google Play
      * (adb shell am start ... --es screen game --ei level 14 --ei autoplay 6).
      */
     private fun startScreen(): StartArgs {
-        if (!BuildConfig.DEBUG) return StartArgs()
+        if (!BuildConfig.TEST_HOOKS) return StartArgs()
         val i = intent ?: return StartArgs()
         return StartArgs(
             screen = i.getStringExtra("screen"),

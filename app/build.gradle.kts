@@ -23,11 +23,24 @@ android {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-test"
             resValue("string", "app_name", "Trojka TEST")
+            buildConfigField("boolean", "TEST_HOOKS", "true")
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Release AAB se z CI bere nepodepsaný a podepisuje se upload klíčem mimo GitHub.
             resValue("string", "app_name", "Trojka")
+            buildConfigField("boolean", "TEST_HOOKS", "false")
+        }
+        // Stejný (zmenšený R8) kód jako release, podepsaný debug klíčem -> smoke test v emulátoru.
+        create("qa") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".qa"
+            matchingFallbacks += listOf("release")
+            resValue("string", "app_name", "Trojka QA")
+            buildConfigField("boolean", "TEST_HOOKS", "true")
         }
     }
 
